@@ -318,6 +318,30 @@ below it. Touch the screen instead.
 A bump against the table or a hard tap can also count as a move and wake the
 screen. This is expected.
 
+## The screen turns the wrong way
+
+The screen turns when another edge points clearly up for half a second. The
+serial log then shows a line such as
+`Screen turned right edge up (x 980, y 12, z 40 mg)`. Two build settings tell
+Bop which sensor axis points where:
+
+- `CONFIG_BOP_SCREEN_UP_AXIS`: the axis that reads near +1000 mg while the
+  board stands upright.
+- `CONFIG_BOP_SCREEN_RIGHT_AXIS`: the axis that reads near +1000 mg while the
+  board stands on its left edge, so that its right edge points up.
+
+Stand the board on each edge and read the log lines. Then set both axes in
+`firmware/sdkconfig.local.defaults`, for example
+`CONFIG_BOP_SCREEN_UP_AXIS_Y_POSITIVE=y` and
+`CONFIG_BOP_SCREEN_RIGHT_AXIS_X_POSITIVE=y`, delete `firmware/sdkconfig`, and
+run `mise run flash`. The two must name different axes, or the build stops.
+`CONFIG_BOP_SCREEN_LANDSCAPE=n` keeps the screen in portrait, and
+`CONFIG_BOP_SCREEN_ROTATION=n` keeps it upright.
+
+The setup screens turn only upside down, never sideways. In landscape,
+`mise run screenshot` shows the picture lying on its side, the way the panel
+holds it.
+
 ## The screensaver clock shows the wrong time
 
 The clock shows UTC unless the firmware was built with your time zone. Set

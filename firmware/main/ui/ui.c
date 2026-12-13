@@ -31,6 +31,12 @@ LV_FONT_DECLARE(lv_font_montserrat_bold_24);
 #define SCREEN_HEIGHT 448
 #define ART_SIZE 368
 #define INFO_TOP 368
+// In landscape the band stands right of the art, as wide as it is tall in
+// portrait, and the title lies over the lower edge of the art on a shade.
+#define SIDE_LEFT ART_SIZE
+#define SIDE_WIDTH (SCREEN_HEIGHT - ART_SIZE)
+#define SHADE_HEIGHT 72
+#define IDLE_TEXT_WIDTH 320
 #define UI_TIMER_MS 250
 #define SWIPE_THRESHOLD 48
 #define TAP_THRESHOLD 20
@@ -97,6 +103,9 @@ typedef struct {
     lv_obj_t *elapsed;
     lv_obj_t *total;
     lv_obj_t *idle;
+    lv_obj_t *idle_message;
+    lv_obj_t *idle_hint;
+    lv_obj_t *shade;
     lv_obj_t *gesture_layer;
     lv_obj_t *offline;
     lv_obj_t *battery;
@@ -104,8 +113,11 @@ typedef struct {
     lv_obj_t *feedback;
     lv_obj_t *feedback_glyph;
     lv_obj_t *attribution;
+    lv_obj_t *attribution_mark;
+    lv_obj_t *attribution_heading;
     lv_obj_t *attribution_qr;
     lv_obj_t *attribution_caption;
+    lv_obj_t *attribution_hint;
     lv_obj_t *screensaver;
     lv_obj_t *screensaver_clock;
     lv_obj_t *wait;
@@ -119,6 +131,7 @@ typedef struct {
     int64_t optimistic_until_us;
     bool optimistic_toggle;
     bool attribution_visible;
+    bool landscape;
     bool battery_visible;
     bool battery_low;
     char battery_text[16];
@@ -159,6 +172,22 @@ typedef struct {
 static ui_context_t ui;
 
 static void show_library(void);
+
+static int32_t screen_width(void)
+{
+    return ui.landscape ? SCREEN_HEIGHT : SCREEN_WIDTH;
+}
+
+static int32_t screen_height(void)
+{
+    return ui.landscape ? SCREEN_WIDTH : SCREEN_HEIGHT;
+}
+
+static void place(lv_obj_t *object, int32_t x, int32_t y, int32_t width, int32_t height)
+{
+    lv_obj_set_pos(object, x, y);
+    lv_obj_set_size(object, width, height);
+}
 
 static lv_obj_t *make_label(
     lv_obj_t *parent,
@@ -216,10 +245,9 @@ static lv_obj_t *make_spotify_mark(lv_obj_t *parent, int32_t size)
 
 static void create_idle_state(void)
 {
+    // apply_layout places the idle state and its text.
     ui.idle = lv_obj_create(ui.screen);
     lv_obj_remove_style_all(ui.idle);
-    lv_obj_set_size(ui.idle, SCREEN_WIDTH, SCREEN_HEIGHT);
-    lv_obj_set_pos(ui.idle, 0, 0);
     lv_obj_remove_flag(ui.idle, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *logo = lv_obj_create(ui.idle);
@@ -233,27 +261,27 @@ static void create_idle_state(void)
     make_logo_line(logo, 0, 50);
     make_logo_line(logo, 18, 42);
 
-    lv_obj_t *message = make_label(
+    ui.idle_message = make_label(
         ui.idle,
         &lv_font_montserrat_24,
         lv_color_hex(0xF4F4F4),
-        24,
-        260,
-        320,
+        0,
+        0,
+        IDLE_TEXT_WIDTH,
         28);
-    lv_label_set_text(message, "nothing playing");
-    lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(ui.idle_message, "nothing playing");
+    lv_obj_set_style_text_align(ui.idle_message, LV_TEXT_ALIGN_CENTER, 0);
 
-    lv_obj_t *hint = make_label(
+    ui.idle_hint = make_label(
         ui.idle,
         &lv_font_montserrat_14,
         lv_color_hex(0xA7A7A7),
-        24,
-        296,
-        320,
+        0,
+        0,
+        IDLE_TEXT_WIDTH,
         22);
-    lv_label_set_text(hint, "Start Spotify on any device");
-    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(ui.idle_hint, "Start Spotify on any device");
+    lv_obj_set_style_text_align(ui.idle_hint, LV_TEXT_ALIGN_CENTER, 0);
 }
 
 // Four squares draw a grid of albums, a picture a child knows without words.
@@ -264,10 +292,6 @@ static void create_home_button(void)
     lv_obj_remove_style_all(ui.home_button);
     lv_obj_remove_flag(ui.home_button, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(ui.home_button, HOME_BUTTON_SIZE, HOME_BUTTON_SIZE);
-    lv_obj_set_pos(
-        ui.home_button,
-        HOME_BUTTON_LEFT,
-        INFO_TOP + (SCREEN_HEIGHT - INFO_TOP - HOME_BUTTON_SIZE) / 2);
     lv_obj_set_style_radius(ui.home_button, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(ui.home_button, lv_color_hex(0x2A2A2A), 0);
     lv_obj_set_style_bg_opa(ui.home_button, LV_OPA_COVER, 0);
@@ -289,12 +313,12 @@ static void create_home_button(void)
     }
 }
 
+// apply_layout places the band, the labels, the bar, and the albums button.
+// The art keeps its place in both layouts.
 static void create_playing_state(void)
 {
     ui.band = lv_obj_create(ui.screen);
     lv_obj_remove_style_all(ui.band);
-    lv_obj_set_pos(ui.band, 0, INFO_TOP);
-    lv_obj_set_size(ui.band, SCREEN_WIDTH, SCREEN_HEIGHT - INFO_TOP);
     lv_obj_set_style_bg_color(ui.band, lv_color_hex(0x181818), 0);
     lv_obj_set_style_bg_grad_color(ui.band, lv_color_hex(0x080808), 0);
     lv_obj_set_style_bg_grad_dir(ui.band, LV_GRAD_DIR_VER, 0);
@@ -313,13 +337,30 @@ static void create_playing_state(void)
     ui.art_image = lv_image_create(ui.screen);
     lv_obj_add_flag(ui.art_image, LV_OBJ_FLAG_HIDDEN);
 
+    // In landscape the title lies over the lower edge of the art. The shade
+    // darkens that edge toward the bottom, so the white title stays readable
+    // over a light cover. Portrait has no use for it.
+    ui.shade = lv_obj_create(ui.screen);
+    lv_obj_remove_style_all(ui.shade);
+    lv_obj_remove_flag(ui.shade, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(ui.shade, 0, ART_SIZE - SHADE_HEIGHT);
+    lv_obj_set_size(ui.shade, ART_SIZE, SHADE_HEIGHT);
+    lv_obj_set_style_bg_color(ui.shade, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_grad_color(ui.shade, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_grad_dir(ui.shade, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_main_opa(ui.shade, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_grad_opa(ui.shade, LV_OPA_80, 0);
+    lv_obj_set_style_bg_opa(ui.shade, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(ui.shade, ART_CORNER_RADIUS, 0);
+    lv_obj_add_flag(ui.shade, LV_OBJ_FLAG_HIDDEN);
+
     ui.title = make_label(
         ui.screen,
         &lv_font_montserrat_bold_24,
         lv_color_hex(0xFFFFFF),
-        12,
-        INFO_TOP,
-        272,
+        0,
+        0,
+        0,
         32);
     lv_label_set_long_mode(ui.title, LV_LABEL_LONG_SCROLL_CIRCULAR);
 
@@ -327,17 +368,13 @@ static void create_playing_state(void)
         ui.screen,
         &lv_font_montserrat_14,
         lv_color_hex(0xB3B3B3),
-        12,
-        INFO_TOP + 32,
-        272,
+        0,
+        0,
+        0,
         17);
     lv_label_set_long_mode(ui.artist, LV_LABEL_LONG_SCROLL_CIRCULAR);
 
-    // The bar and the total time end left of the albums button.
     ui.progress = lv_bar_create(ui.screen);
-    lv_obj_set_pos(ui.progress, 16, INFO_TOP + 51);
-    lv_obj_set_size(ui.progress, 256, 3);
-    lv_bar_set_range(ui.progress, 0, 1000);
     lv_obj_set_style_radius(ui.progress, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_radius(ui.progress, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(ui.progress, lv_color_hex(0x5E5E5E), LV_PART_MAIN);
@@ -349,25 +386,29 @@ static void create_playing_state(void)
         ui.screen,
         &lv_font_montserrat_14,
         lv_color_hex(0xA7A7A7),
-        24,
-        INFO_TOP + 55,
-        88,
+        0,
+        0,
+        0,
         17);
     ui.total = make_label(
         ui.screen,
         &lv_font_montserrat_14,
         lv_color_hex(0xA7A7A7),
-        184,
-        INFO_TOP + 55,
-        88,
+        0,
+        0,
+        0,
         17);
-    lv_obj_set_style_text_align(ui.total, LV_TEXT_ALIGN_RIGHT, 0);
 
     create_home_button();
 }
 
+// Landscape moves the button to the same corner of the band, turned about the
+// screen's diagonal, so its tap area turns the same way.
 static bool point_on_home_button(const lv_point_t *point)
 {
+    if (ui.landscape) {
+        return point->x >= SIDE_LEFT && point->y >= HOME_TAP_LEFT;
+    }
     return point->x >= HOME_TAP_LEFT && point->y >= INFO_TOP;
 }
 
@@ -446,9 +487,9 @@ static void show_attribution(void)
 
 static void create_attribution_screen(void)
 {
+    // apply_layout sizes the screen and places what it holds.
     ui.attribution = lv_obj_create(ui.screen);
     lv_obj_remove_style_all(ui.attribution);
-    lv_obj_set_size(ui.attribution, SCREEN_WIDTH, SCREEN_HEIGHT);
     lv_obj_set_pos(ui.attribution, 0, 0);
     lv_obj_set_style_bg_color(ui.attribution, lv_color_hex(0x080808), 0);
     lv_obj_set_style_bg_opa(ui.attribution, LV_OPA_COVER, 0);
@@ -456,46 +497,45 @@ static void create_attribution_screen(void)
     lv_obj_remove_flag(ui.attribution, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(ui.attribution, hide_attribution, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *mark = make_spotify_mark(ui.attribution, 36);
-    lv_obj_align(mark, LV_ALIGN_TOP_MID, 0, 26);
-    lv_obj_t *heading = make_label(
+    ui.attribution_mark = make_spotify_mark(ui.attribution, 36);
+    ui.attribution_heading = make_label(
         ui.attribution,
         &lv_font_montserrat_bold_24,
         lv_color_hex(0xFFFFFF),
         0,
-        70,
-        SCREEN_WIDTH,
+        0,
+        0,
         28);
-    lv_label_set_text(heading, "Spotify");
-    lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(ui.attribution_heading, "Spotify");
+    lv_obj_set_style_text_align(ui.attribution_heading, LV_TEXT_ALIGN_CENTER, 0);
 
     ui.attribution_qr = lv_qrcode_create(ui.attribution);
     lv_qrcode_set_size(ui.attribution_qr, ATTRIBUTION_QR_SIZE);
     lv_qrcode_set_dark_color(ui.attribution_qr, lv_color_hex(0x000000));
     lv_qrcode_set_light_color(ui.attribution_qr, lv_color_hex(0xFFFFFF));
-    lv_obj_align(ui.attribution_qr, LV_ALIGN_TOP_MID, 0, 112);
 
+    // In landscape the caption wraps onto a second line beside the code.
     ui.attribution_caption = make_label(
         ui.attribution,
         &lv_font_montserrat_14,
         lv_color_hex(0xB3B3B3),
-        24,
-        336,
-        320,
-        18);
+        0,
+        0,
+        0,
+        LV_SIZE_CONTENT);
     lv_label_set_text(ui.attribution_caption, "Scan to open this track in Spotify");
     lv_obj_set_style_text_align(ui.attribution_caption, LV_TEXT_ALIGN_CENTER, 0);
 
-    lv_obj_t *hint = make_label(
+    ui.attribution_hint = make_label(
         ui.attribution,
         &lv_font_montserrat_14,
         lv_color_hex(0xFFFFFF),
-        24,
-        378,
-        320,
+        0,
+        0,
+        0,
         18);
-    lv_label_set_text(hint, "Tap to return");
-    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(ui.attribution_hint, "Tap to return");
+    lv_obj_set_style_text_align(ui.attribution_hint, LV_TEXT_ALIGN_CENTER, 0);
 
     lv_obj_add_flag(ui.attribution, LV_OBJ_FLAG_HIDDEN);
 }
@@ -921,7 +961,8 @@ static void create_offline_indicator(void)
     lv_obj_add_flag(ui.offline, LV_OBJ_FLAG_HIDDEN);
 }
 
-// The player's WAIT, centered on the art. Only its own backing darkens.
+// The player's WAIT, centered on the art by apply_layout. Only its own
+// backing darkens.
 static void create_wait_sign(void)
 {
     ui.wait = lv_label_create(ui.screen);
@@ -932,7 +973,6 @@ static void create_wait_sign(void)
     lv_obj_set_style_radius(ui.wait, 12, 0);
     lv_obj_set_style_pad_hor(ui.wait, 12, 0);
     lv_label_set_text(ui.wait, "WAIT");
-    lv_obj_align(ui.wait, LV_ALIGN_CENTER, 0, ART_SIZE / 2 - SCREEN_HEIGHT / 2);
     lv_obj_add_flag(ui.wait, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -958,7 +998,13 @@ static void create_feedback_layer(void)
     ui.feedback = lv_obj_create(ui.screen);
     lv_obj_remove_style_all(ui.feedback);
     lv_obj_set_size(ui.feedback, FEEDBACK_SIZE, FEEDBACK_SIZE);
-    lv_obj_align(ui.feedback, LV_ALIGN_TOP_MID, 0, (ART_SIZE - FEEDBACK_SIZE) / 2);
+    // The art lies in the top-left corner in both layouts, so the circle
+    // stays centered on it without a layout of its own.
+    lv_obj_align(
+        ui.feedback,
+        LV_ALIGN_TOP_LEFT,
+        (ART_SIZE - FEEDBACK_SIZE) / 2,
+        (ART_SIZE - FEEDBACK_SIZE) / 2);
     lv_obj_set_style_bg_color(ui.feedback, lv_color_hex(0x080808), 0);
     lv_obj_set_style_bg_opa(ui.feedback, LV_OPA_80, 0);
     lv_obj_set_style_radius(ui.feedback, LV_RADIUS_CIRCLE, 0);
@@ -972,7 +1018,6 @@ static void create_feedback_layer(void)
 
     ui.gesture_layer = lv_obj_create(ui.screen);
     lv_obj_remove_style_all(ui.gesture_layer);
-    lv_obj_set_size(ui.gesture_layer, SCREEN_WIDTH, SCREEN_HEIGHT);
     lv_obj_set_pos(ui.gesture_layer, 0, 0);
     lv_obj_add_flag(ui.gesture_layer, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(ui.gesture_layer, LV_OBJ_FLAG_SCROLLABLE);
@@ -981,6 +1026,16 @@ static void create_feedback_layer(void)
     lv_obj_add_event_cb(ui.gesture_layer, gesture_event, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(ui.gesture_layer, gesture_event, LV_EVENT_LONG_PRESSED, NULL);
     lv_obj_move_foreground(ui.feedback);
+}
+
+// The shade belongs to the landscape player only.
+static void update_shade(void)
+{
+    if (ui.landscape && !lv_obj_has_flag(ui.band, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_remove_flag(ui.shade, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(ui.shade, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 static void show_playing(bool playing)
@@ -1007,6 +1062,7 @@ static void show_playing(bool playing)
     } else {
         lv_obj_add_flag(ui.idle, LV_OBJ_FLAG_HIDDEN);
     }
+    update_shade();
 }
 
 static uint32_t darken_color(uint32_t rgb)
@@ -1159,8 +1215,8 @@ static void update_screensaver(void)
         lv_label_set_text(ui.screensaver_clock, text);
         lv_obj_update_layout(ui.screensaver_clock);
     }
-    int32_t limit_x = (SCREEN_WIDTH - lv_obj_get_width(ui.screensaver_clock)) & ~1;
-    int32_t limit_y = (SCREEN_HEIGHT - lv_obj_get_height(ui.screensaver_clock)) & ~1;
+    int32_t limit_x = (screen_width() - lv_obj_get_width(ui.screensaver_clock)) & ~1;
+    int32_t limit_y = (screen_height() - lv_obj_get_height(ui.screensaver_clock)) & ~1;
     ui.screensaver_x += ui.screensaver_step_x;
     if (ui.screensaver_x <= 0) {
         ui.screensaver_x = 0;
@@ -1213,7 +1269,6 @@ static void create_screensaver(void)
 {
     ui.screensaver = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(ui.screensaver);
-    lv_obj_set_size(ui.screensaver, SCREEN_WIDTH, SCREEN_HEIGHT);
     lv_obj_set_pos(ui.screensaver, 0, 0);
     lv_obj_set_style_bg_color(ui.screensaver, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(ui.screensaver, LV_OPA_COVER, 0);
@@ -1472,6 +1527,83 @@ static void ui_timer(lv_timer_t *timer)
     update_pixel_shift(now);
 }
 
+// Portrait puts the band below the art. Landscape puts it right of the art,
+// runs the bar down between the two times, and lays the title over the lower
+// edge of the art. The art keeps its place and size in both, so the feedback
+// circle, the swipe, and the volume drag work the same.
+static void apply_layout(void)
+{
+    const int32_t width = screen_width();
+    const int32_t height = screen_height();
+    place(ui.idle, 0, 0, width, height);
+    place(ui.idle_message, (width - IDLE_TEXT_WIDTH) / 2, height / 2 + 36, IDLE_TEXT_WIDTH, 28);
+    place(ui.idle_hint, (width - IDLE_TEXT_WIDTH) / 2, height / 2 + 72, IDLE_TEXT_WIDTH, 22);
+    // The albums button keeps the same distance from the corner in both.
+    const int32_t home_inset = (SIDE_WIDTH - HOME_BUTTON_SIZE) / 2;
+    if (ui.landscape) {
+        place(ui.band, SIDE_LEFT, 0, SIDE_WIDTH, ART_SIZE);
+        place(ui.title, 12, ART_SIZE - 56, ART_SIZE - 24, 32);
+        place(ui.artist, 12, ART_SIZE - 24, ART_SIZE - 24, 17);
+        place(ui.elapsed, SIDE_LEFT, 20, SIDE_WIDTH, 17);
+        place(ui.progress, SIDE_LEFT + (SIDE_WIDTH - 3) / 2, 48, 3, 200);
+        // A reversed range fills a standing bar from the top.
+        lv_bar_set_range(ui.progress, 1000, 0);
+        place(ui.total, SIDE_LEFT, 256, SIDE_WIDTH, 17);
+        lv_obj_set_style_text_align(ui.elapsed, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_align(ui.total, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(
+            ui.home_button,
+            SIDE_LEFT + home_inset,
+            ART_SIZE - home_inset - HOME_BUTTON_SIZE);
+    } else {
+        place(ui.band, 0, INFO_TOP, SCREEN_WIDTH, SCREEN_HEIGHT - INFO_TOP);
+        place(ui.title, 12, INFO_TOP, 272, 32);
+        place(ui.artist, 12, INFO_TOP + 32, 272, 17);
+        // The bar and the total time end left of the albums button.
+        place(ui.progress, 16, INFO_TOP + 51, 256, 3);
+        lv_bar_set_range(ui.progress, 0, 1000);
+        place(ui.elapsed, 24, INFO_TOP + 55, 88, 17);
+        place(ui.total, 184, INFO_TOP + 55, 88, 17);
+        lv_obj_set_style_text_align(ui.elapsed, LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_set_style_text_align(ui.total, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(ui.home_button, HOME_BUTTON_LEFT, INFO_TOP + home_inset);
+    }
+    update_shade();
+    lv_obj_align(ui.wait, LV_ALIGN_CENTER, ART_SIZE / 2 - width / 2, ART_SIZE / 2 - height / 2);
+    lv_obj_set_size(ui.gesture_layer, width, height);
+    lv_obj_set_size(ui.screensaver, width, height);
+
+    // Portrait stacks the attribution. Landscape puts the code on the left
+    // and the words in a column beside it.
+    lv_obj_set_size(ui.attribution, width, height);
+    if (ui.landscape) {
+        const int32_t column_left = 32 + ATTRIBUTION_QR_SIZE + 16;
+        const int32_t column_width = width - 16 - column_left;
+        const int32_t column_center = column_left + column_width / 2;
+        lv_obj_align(ui.attribution_qr, LV_ALIGN_LEFT_MID, 32, 0);
+        lv_obj_align(ui.attribution_mark, LV_ALIGN_TOP_MID, column_center - width / 2, 76);
+        place(ui.attribution_heading, column_left, 120, column_width, 28);
+        place(ui.attribution_caption, column_left, 164, column_width, LV_SIZE_CONTENT);
+        place(ui.attribution_hint, column_left, 250, column_width, 18);
+    } else {
+        lv_obj_align(ui.attribution_qr, LV_ALIGN_TOP_MID, 0, 112);
+        lv_obj_align(ui.attribution_mark, LV_ALIGN_TOP_MID, 0, 26);
+        place(ui.attribution_heading, 0, 70, width, 28);
+        place(ui.attribution_caption, 24, 336, 320, LV_SIZE_CONTENT);
+        place(ui.attribution_hint, 24, 378, 320, 18);
+    }
+}
+
+void bop_ui_set_landscape(bool landscape)
+{
+    if (ui.screen == NULL || ui.landscape == landscape) {
+        return;
+    }
+    ui.landscape = landscape;
+    apply_layout();
+    bop_library_view_set_landscape(landscape);
+}
+
 esp_err_t bop_ui_start(void)
 {
     ui.art_queue = xQueueCreate(1, sizeof(bop_album_art_t *));
@@ -1511,6 +1643,7 @@ esp_err_t bop_ui_start(void)
     create_feedback_layer();
     create_attribution_screen();
     create_screensaver();
+    apply_layout();
     // start_display set this brightness before the UI started.
     ui.display_brightness = NORMAL_BRIGHTNESS;
     ui.motion_seen = bop_motion_count();

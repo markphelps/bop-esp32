@@ -13,4 +13,65 @@ menu "Bop"
             all year. Set it for one board in the untracked file
             firmware/sdkconfig.local.defaults.
 
+    config BOP_SCREEN_ROTATION
+        bool "Turn the screen with the board"
+        default y
+        help
+            The QMI8658 motion sensor tells which edge of the board points up.
+            When another edge of the screen points clearly up for half a
+            second, the picture and the touch input turn to it. A board lying
+            flat keeps its orientation. Without the motion sensor the screen
+            stays upright.
+
+    config BOP_SCREEN_LANDSCAPE
+        bool "Turn the screen sideways too"
+        default y
+        depends on BOP_SCREEN_ROTATION
+        help
+            With this option the player and the album grid also turn by a
+            quarter, into a landscape layout. Without it the screen only
+            turns upside down, and a board held sideways keeps its
+            orientation. The setup screens turn upside down only.
+
+    choice BOP_SCREEN_UP_AXIS
+        prompt "Motion sensor axis that points to the top edge of the screen"
+        default BOP_SCREEN_UP_AXIS_X_POSITIVE
+        help
+            The axis of the QMI8658 that reads +1 g while the board stands
+            upright. On the Waveshare board the sensor's X axis runs along
+            the long side of the screen, and +X points to the top edge. Bop
+            logs the acceleration in mg on every turn of the screen. If the
+            screen turns the wrong way, read those lines and pick the axis
+            that is near +1000 mg while the board stands upright.
+
+        config BOP_SCREEN_UP_AXIS_X_POSITIVE
+            bool "+X"
+        config BOP_SCREEN_UP_AXIS_X_NEGATIVE
+            bool "-X"
+        config BOP_SCREEN_UP_AXIS_Y_POSITIVE
+            bool "+Y"
+        config BOP_SCREEN_UP_AXIS_Y_NEGATIVE
+            bool "-Y"
+    endchoice
+
+    choice BOP_SCREEN_RIGHT_AXIS
+        prompt "Motion sensor axis that points to the right edge of the screen"
+        default BOP_SCREEN_RIGHT_AXIS_Y_POSITIVE
+        help
+            The axis of the QMI8658 that reads +1 g while the board stands on
+            its left edge, so that its right edge points up. It must be the
+            other axis than the up axis. Which sign is right depends on the
+            side of the board the sensor sits on, so read the logged
+            acceleration as for the up axis.
+
+        config BOP_SCREEN_RIGHT_AXIS_X_POSITIVE
+            bool "+X"
+        config BOP_SCREEN_RIGHT_AXIS_X_NEGATIVE
+            bool "-X"
+        config BOP_SCREEN_RIGHT_AXIS_Y_POSITIVE
+            bool "+Y"
+        config BOP_SCREEN_RIGHT_AXIS_Y_NEGATIVE
+            bool "-Y"
+    endchoice
+
 endmenu

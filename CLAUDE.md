@@ -113,6 +113,18 @@ Work is divided across the two cores:
   `ui_timer` turns a new count into `lv_display_trigger_activity`, so a move
   resets the same inactivity clock as a touch: 30 s start the screensaver
   clock on `lv_layer_top`, 2 min turn the display off.
+  The same task reports which edge of the screen points up
+  (`bop_motion_orientation`). A 250 ms LVGL timer in `app_main.c`
+  (`follow_board_orientation`) then turns the screen below LVGL, which keeps
+  rotation 0: `lv_display_set_rotation` would make esp_lvgl_port send MADCTL
+  mirror commands, and `sw_rotate` costs a third DMA buffer in internal RAM.
+  Upside down, `flush_display` reverses each chunk in place. Sideways,
+  `flush_sideways` turns it into strips through a 4 KB DMA buffer, the timer
+  sets the LVGL resolution to 448 x 368, and `bop_ui_set_landscape` moves the
+  player and the grid to their landscape layouts (`apply_layout`,
+  `bop_library_view_set_landscape`). The touch driver's
+  `process_coordinates` hook (`turn_touch`) maps points the inverse way. The
+  setup screens have no landscape layout, so they only turn upside down.
 
 Data moves one way. The Spotify task polls `GET /v1/me/player` every 10
 seconds while playback is active and every 60 seconds while it is paused or
@@ -297,7 +309,9 @@ credential, application, page, and build sources. `test_screenshot.py` reads `sc
 also pins the order of those
 functions. `test_sdcard.py` reads `sdcard.c`, `cache.c`, `app_main.c`, and
 `sdkconfig.defaults`. `test_offline.py` reads `ui.c`, `spotify.c`, `cache.c`,
-`library_view.c`, and `partitions.csv`. `test_backup.py` and `test_task_cancellation.py`
+`library_view.c`, and `partitions.csv`. `test_rotation.py` reads `app_main.c`,
+`motion.c`, `ui.c`, and `library_view.c`. It carries the turn formulas of
+`flush_sideways` and `turn_touch` in Python and pins them in the C source. `test_backup.py` and `test_task_cancellation.py`
 read `mise.toml` and assert on the task definitions. An edit to those files can
 turn the checks red even when the code is correct. Read the failing assertion,
 then decide whether the check or the code is wrong.

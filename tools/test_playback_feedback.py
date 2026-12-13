@@ -194,10 +194,15 @@ def test_feedback_uses_the_album_art_center_and_duration() -> None:
     assert "#define FEEDBACK_SIZE 96" in UI_SOURCE
     assert "#define FEEDBACK_DURATION_MS 750" in UI_SOURCE
     assert "lv_obj_set_size(ui.feedback, FEEDBACK_SIZE, FEEDBACK_SIZE);" in feedback
+    # The art lies in the top-left corner in portrait and in landscape, so the
+    # circle sits at the same place in both.
     assert (
-        "lv_obj_align(ui.feedback, LV_ALIGN_TOP_MID, 0, (ART_SIZE - FEEDBACK_SIZE) / 2);"
-        in feedback
-    )
+        "lv_obj_align(\n"
+        "        ui.feedback,\n"
+        "        LV_ALIGN_TOP_LEFT,\n"
+        "        (ART_SIZE - FEEDBACK_SIZE) / 2,\n"
+        "        (ART_SIZE - FEEDBACK_SIZE) / 2);"
+    ) in feedback
     assert "lv_obj_set_style_radius(ui.feedback, LV_RADIUS_CIRCLE, 0);" in feedback
     assert "lv_anim_set_delay(&animation, FEEDBACK_DURATION_MS);" in UI_SOURCE
 
@@ -572,8 +577,10 @@ def test_kid_mode_contract() -> None:
     assert '"%s.artists.id", entry_path' in SPOTIFY_SOURCE
     # The bar's outer thirds answer for back and resume, a larger target than
     # the drawn buttons, and the bar comes before the tiles.
-    assert tap.index("point->y >= BAR_TOP") < tap.index("for (size_t tile = 0;")
-    assert "point->x < BAR_BUTTON_AREA_WIDTH && view.level != LEVEL_HOME" in tap
+    assert tap.index("bar_point.y >= BAR_TOP") < tap.index("for (size_t tile = 0;")
+    assert "bar_point.x < BAR_BUTTON_AREA_WIDTH && view.level != LEVEL_HOME" in tap
+    # In landscape the bar stands right of the grid, so its point swaps x and y.
+    assert "(lv_point_t){.x = point->y, .y = point->x}" in tap
     # A swipe to the right on the first page of an artist or of the albums
     # goes back home.
     event = library_view[library_view.index("static void view_event(") :]

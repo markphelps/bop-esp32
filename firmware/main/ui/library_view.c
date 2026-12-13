@@ -36,7 +36,10 @@
 #define BACK_LEFT BUTTON_INSET
 #define RESUME_LEFT (VIEW_WIDTH - BUTTON_INSET - BUTTON_SIZE)
 // The button bar below the grid. Its left and right thirds answer as the back
-// and resume buttons, a larger target than the drawn circles.
+// and resume buttons, a larger target than the drawn circles. In landscape
+// the screen is 448 x 368, and the bar stands right of the grid: the portrait
+// bar mirrored about the grid's diagonal, so every bar position below is
+// given in portrait and swaps x and y in landscape.
 #define BAR_TOP VIEW_WIDTH
 #define BAR_BUTTON_AREA_WIDTH (VIEW_WIDTH / 3)
 // The round play or pause mark on the cover of the playing album.
@@ -113,6 +116,7 @@ static struct {
     size_t artist_page;
     size_t albums_page;
     bool visible;
+    bool landscape;
     bool resume_visible;
     bool press_active;
     lv_point_t press_point;
@@ -124,6 +128,22 @@ static struct {
     char playing_album_id[BOP_ALBUM_ID_CAPACITY];
     bool is_playing;
 } view;
+
+// Places a part of the button bar by its portrait position.
+static void place_in_bar(lv_obj_t *object, int32_t x, int32_t y)
+{
+    if (view.landscape) {
+        const int32_t swapped = x;
+        x = y;
+        y = swapped;
+    }
+    // A set position redraws the object, so only a changed one is set. The
+    // style holds the set position even before the next layout pass.
+    if (lv_obj_get_style_x(object, LV_PART_MAIN) != x
+        || lv_obj_get_style_y(object, LV_PART_MAIN) != y) {
+        lv_obj_set_pos(object, x, y);
+    }
+}
 
 // The artist list belongs to the open artist only once the client task has
 // started it. Until then the level shows as loading.
@@ -340,10 +360,8 @@ static void render_page_marks(void)
             set_hidden(dot, true);
             continue;
         }
-        int32_t x = left + (int32_t)index * (DOT_SIZE + DOT_GAP);
-        if (lv_obj_get_x(dot) != x) {
-            lv_obj_set_x(dot, x);
-        }
+        place_in_bar(
+            dot, left + (int32_t)index * (DOT_SIZE + DOT_GAP), MARKS_CENTER_Y - DOT_SIZE / 2);
         lv_color_t color = lv_color_hex(index == page ? 0xFFFFFF : 0x5E5E5E);
         if (!lv_color_eq(lv_obj_get_style_bg_color(dot, LV_PART_MAIN), color)) {
             lv_obj_set_style_bg_color(dot, color, 0);
@@ -718,10 +736,15 @@ static void handle_tap(const lv_point_t *point)
 {
     // The bar's outer thirds answer for its two buttons, so a finger that
     // lands beside a circle, or toward a rounded panel corner, still counts.
-    if (point->y >= BAR_TOP) {
-        if (point->x < BAR_BUTTON_AREA_WIDTH && view.level != LEVEL_HOME) {
+    // In landscape the point swaps x and y, like the bar itself, and the grid
+    // below lies at the same place in both.
+    const lv_point_t bar_point = view.landscape
+        ? (lv_point_t){.x = point->y, .y = point->x}
+        : *point;
+    if (bar_point.y >= BAR_TOP) {
+        if (bar_point.x < BAR_BUTTON_AREA_WIDTH && view.level != LEVEL_HOME) {
             open_home();
-        } else if (point->x >= VIEW_WIDTH - BAR_BUTTON_AREA_WIDTH
+        } else if (bar_point.x >= VIEW_WIDTH - BAR_BUTTON_AREA_WIDTH
             && view.resume_visible
             && view.callbacks.resume != NULL) {
             view.callbacks.resume();
@@ -881,7 +904,7 @@ static lv_obj_t *make_round_button(int32_t left, uint32_t color, const char *sym
 {
     lv_obj_t *button = make_plain_object(view.root);
     lv_obj_set_size(button, BUTTON_SIZE, BUTTON_SIZE);
-    lv_obj_set_pos(button, left, BUTTON_TOP);
+    place_in_bar(button, left, BUTTON_TOP);
     lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(button, lv_color_hex(color), 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
@@ -894,23 +917,38 @@ static lv_obj_t *make_round_button(int32_t left, uint32_t color, const char *sym
     return button;
 }
 
+// The bar runs along the button bar and fills from the back button's end:
+// from the left in portrait, from the top in landscape, where a standing bar
+// would fill from the bottom without its reversed range.
+static void place_position_bar(void)
+{
+    const int32_t top = MARKS_CENTER_Y - POSITION_BAR_HEIGHT / 2;
+    if (view.landscape) {
+        lv_obj_set_size(view.position, POSITION_BAR_HEIGHT, MARKS_WIDTH);
+        lv_obj_set_pos(view.position, top, MARKS_LEFT);
+        lv_bar_set_range(view.position, 1000, 0);
+    } else {
+        lv_obj_set_size(view.position, MARKS_WIDTH, POSITION_BAR_HEIGHT);
+        lv_obj_set_pos(view.position, MARKS_LEFT, top);
+        lv_bar_set_range(view.position, 0, 1000);
+    }
+}
+
 static void create_controls(void)
 {
     for (size_t index = 0; index < DOT_CAPACITY; ++index) {
         lv_obj_t *dot = make_plain_object(view.root);
+        // render_page_marks places each dot it shows.
         lv_obj_set_size(dot, DOT_SIZE, DOT_SIZE);
-        lv_obj_set_y(dot, MARKS_CENTER_Y - DOT_SIZE / 2);
         lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
         lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
         view.dots[index] = dot;
     }
 
+    // place_position_bar places it and sets its range.
     view.position = lv_bar_create(view.root);
     lv_obj_remove_flag(view.position, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_size(view.position, MARKS_WIDTH, POSITION_BAR_HEIGHT);
-    lv_obj_set_pos(view.position, MARKS_LEFT, MARKS_CENTER_Y - POSITION_BAR_HEIGHT / 2);
-    lv_bar_set_range(view.position, 0, 1000);
     lv_obj_set_style_radius(view.position, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_radius(view.position, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(view.position, lv_color_hex(0x5E5E5E), LV_PART_MAIN);
@@ -923,10 +961,12 @@ static void create_controls(void)
     // returns to the playing album.
     view.back = make_round_button(BACK_LEFT, 0x2A2A2A, LV_SYMBOL_LEFT, 0xF4F4F4);
     view.resume = make_round_button(RESUME_LEFT, 0x1ED760, LV_SYMBOL_AUDIO, 0x000000);
+    place_position_bar();
 
+    // Over the grid, which lies at the same place in both layouts.
     view.message = lv_label_create(view.root);
     lv_obj_set_width(view.message, VIEW_WIDTH - 2 * 24);
-    lv_obj_align(view.message, LV_ALIGN_TOP_MID, 0, 150);
+    lv_obj_set_pos(view.message, 24, 150);
     lv_obj_set_style_text_font(view.message, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(view.message, lv_color_hex(0xB3B3B3), 0);
     lv_obj_set_style_text_align(view.message, LV_TEXT_ALIGN_CENTER, 0);
@@ -985,6 +1025,22 @@ esp_err_t bop_library_view_create(lv_obj_t *screen, const bop_library_view_callb
     lv_obj_add_flag(view.root, LV_OBJ_FLAG_HIDDEN);
     ESP_LOGI(TAG, "Library grid is ready");
     return ESP_OK;
+}
+
+void bop_library_view_set_landscape(bool landscape)
+{
+    if (view.root == NULL || view.landscape == landscape) {
+        return;
+    }
+    view.landscape = landscape;
+    lv_obj_set_size(
+        view.root,
+        landscape ? VIEW_HEIGHT : VIEW_WIDTH,
+        landscape ? VIEW_WIDTH : VIEW_HEIGHT);
+    place_in_bar(view.back, BACK_LEFT, BUTTON_TOP);
+    place_in_bar(view.resume, RESUME_LEFT, BUTTON_TOP);
+    place_position_bar();
+    render_page_marks();
 }
 
 void bop_library_view_show(void)

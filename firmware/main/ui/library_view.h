@@ -32,6 +32,8 @@ typedef struct {
 
 esp_err_t bop_library_view_create(lv_obj_t *screen, const bop_library_view_callbacks_t *callbacks);
 void bop_library_view_show(void);
+// In landscape the button bar stands right of the grid instead of below it.
+void bop_library_view_set_landscape(bool landscape);
 void bop_library_view_hide(void);
 // Runs on every UI tick. It takes a changed album list and finished covers,
 // and asks for the covers that the shown page still lacks.
